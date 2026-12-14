@@ -87,7 +87,25 @@ configuration review and service activation are a separate parent-agent step.
 
 The eduVULCAN handoff sends raw mail only to the fixed local
 `agentic-vulcan-orchestrator` launcher. The parsed `From` match is routing, not authentication. Child output,
-mail content, and exception text never enter triage logs. Exact raw bytes are spooled
+mail content, paths, and exception text never enter triage logs. Exact raw bytes are spooled
 only to an anonymous private temporary file whose open descriptor becomes detached
-orchestrator stdin; both child output streams go to `/dev/null`. Tests mock the boundary
-and never run `agentic-vulcan-orchestrator`.
+orchestrator stdin. Both child output streams share one descriptor that triage opens
+itself on `~/Library/Logs/local-agentic-triage/agentic-vulcan.log`, relative to the
+opened log directory, with `O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW` (plus `O_NONBLOCK`,
+cleared after validation, so a planted FIFO cannot block). The directory must be
+owned by the effective UID with mode exactly `0700`. Each directory component
+below the home directory is opened separately without following links. `fstat` must show a regular
+file owned by the effective UID with one link and mode exactly `0600`. The descriptor
+is passed with `POSIX_SPAWN_DUP2` and closed in the parent immediately after
+`posix_spawn`. A missing platform flag, an unsafe directory or file, or any open
+failure skips the spawn and logs only the fixed `agentic_vulcan_failed` line.
+
+Before each spawn, existing history files must pass the same file checks.
+Rotation above 10 MiB also confirms that the current name still refers to the
+opened file and renames only within the opened directory. Concurrent same-user changes
+between those checks and the renames remain an accepted residual race for the single
+poller. The log holds whatever the orchestrator writes and is private. Triage never
+reads it or copies it into its own logs. The installer creates the directory and file
+without following links and rejects existing unsafe objects. Offline tests use
+synthetic launchers under temporary homes and never run the real
+`agentic-vulcan-orchestrator`.

@@ -28,6 +28,16 @@ contains only technical metadata:
 - `stage` is the last pipeline boundary entered. `summarize` covers the summary request and summary validation. `classify` covers the later destination request and disposition validation; it receives the already generated summary and returns only `archive` or `leave`.
 - `error` is generated from a controlled exception type. Exception text, subprocess input/output, headers, sender, subject, body, summary, and model output must never be printed or copied into logs or reports.
 
+The eduVULCAN orchestrator's own stdout and stderr are appended to
+`~/Library/Logs/local-agentic-triage/agentic-vulcan.log`, with at most two older
+copies, `agentic-vulcan.log.1` and `agentic-vulcan.log.2`. The README describes the
+rotation rules. The orchestrator writes directly to this private file.
+Treat its output as sensitive. Never copy it into Git or a debugging report. In
+`poll.log`, `agentic_vulcan_started uid=...` means only that the process was spawned.
+`agentic_vulcan_failed uid=...` means the spawn was refused or failed, including when
+the orchestrator log was unsafe or could not be rotated. Triage never waits for the
+orchestrator or records its exit status.
+
 Read the configured account and Inbox locally from the private `config.toml`; never copy their values into Git or a debugging report. `Mailbox.connect` and `require_uid` in `mail/imap.py` show the mailbox selection, `UIDVALIDITY`, and UID-scoping rules.
 
 ## Read-only replay of summary and classification

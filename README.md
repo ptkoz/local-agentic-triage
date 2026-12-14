@@ -50,7 +50,9 @@ python3.14 scripts/install.py --python /absolute/path/to/python3.14
 
 The installer atomically writes the zipapp, new config, and LaunchAgent files.
 It creates private 0700 directories and 0600 files, preserves an existing
-config, and never loads or starts services. `--home /temporary/home` supports
+config, and never loads or starts services. It provisions both logs without
+following links below the home directory. It rejects unsafe existing log files,
+histories, or log directory permissions. `--home /temporary/home` supports
 isolated review. Templates use `@HOME@` and `@PYTHON@`; rendering is data-safe
 for arbitrary home paths.
 
@@ -107,8 +109,9 @@ The poll LaunchAgent runs every 300 seconds. See
    python3.14 scripts/install.py --python /absolute/path/to/python3.14
    ```
 
-   This installs the zipapp, an unconfigured private config, the poll log, and one
-   unloaded LaunchAgent. It does not start mail processing or Discord delivery.
+   This installs the zipapp, an unconfigured private config, the poll log, the
+   private eduVULCAN orchestrator log, and one unloaded LaunchAgent. It does
+   not start mail processing or Discord delivery.
 3. Edit
    `~/Library/Application Support/local-agentic-triage/config.toml`. Use
    [`config.example.toml`](config.example.toml) as the complete field reference.
@@ -166,7 +169,19 @@ The paths are fixed and resolved from `$HOME`; there is no triage configuration.
 Triage spools the exact bytes to a private anonymous temporary file, starts the
 orchestrator in a detached session with that file as stdin, and immediately continues
 normal disposition without waiting for completion. A successful spawn is logged as a
-fixed `agentic_vulcan_started` line; a spawn failure uses `agentic_vulcan_failed`.
-Child output is discarded and triage never checks, retries, or supervises the detached
-process. The orchestrator owns identify/read repair and its installed rerun. `mail
+fixed `agentic_vulcan_started` line. This confirms spawn only. Triage never
+checks whether the handoff completed. A refused or failed spawn uses `agentic_vulcan_failed`.
+Triage never retries or supervises the detached process.
+
+Child stdout and stderr are both appended to the private
+`~/Library/Logs/local-agentic-triage/agentic-vulcan.log`. Before every spawn, triage
+opens it without following links and requires a regular, single-link `0600` file
+owned by the current user. If the file is larger than 10 MiB at that moment, it
+becomes `agentic-vulcan.log.1`, the previous `.1` becomes `.2`, the previous `.2` is
+discarded, and a fresh file is started. Triage retains up to two historical files.
+The threshold is checked only before a handoff, so one run can grow a file past 10 MiB,
+and a still-running child keeps writing to whichever file it was given. If the log or
+any history file is unsafe or cannot be opened or rotated, the orchestrator is not
+started and `agentic_vulcan_failed` is logged. Notification and disposition continue
+unchanged. The orchestrator owns identify/read repair and its installed rerun. `mail
 diagnose` never invokes it.

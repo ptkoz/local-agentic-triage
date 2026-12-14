@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import plistlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_install_creates_runtime_config_and_poll_agent(self):
         with tempfile.TemporaryDirectory() as d:
+            d = str(Path(d) / 'new-home')
             result = subprocess.run([sys.executable, str(ROOT / 'scripts/install.py'), '--home', d],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -77,7 +79,80 @@ class PackagingTests(unittest.TestCase):
                           info['ProgramArguments'])
             logs = home / 'Library/Logs/local-agentic-triage'
             self.assertTrue((logs / 'poll.log').exists())
+            self.assertEqual(logs.lstat().st_mode & 0o777, 0o700)
+            vulcan_log = (logs / 'agentic-vulcan.log').lstat()
+            self.assertTrue(stat.S_ISREG(vulcan_log.st_mode))
+            self.assertEqual((vulcan_log.st_mode & 0o777, vulcan_log.st_nlink), (0o600, 1))
             self.assertNotIn('launchctl', (ROOT / 'scripts/install.py').read_text())
+
+    def test_install_provisions_private_vulcan_log_without_following_links(self):
+        import install
+        name = 'agentic-vulcan.log'
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            logs = root / 'Library/Logs/local-agentic-triage'
+            log = logs / name
+            install.provision_logs(root)
+            self.assertEqual(logs.lstat().st_mode & 0o777, 0o700)
+            info = log.lstat()
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            self.assertEqual((info.st_mode & 0o777, info.st_nlink, info.st_size), (0o600, 1, 0))
+
+            log.write_bytes(b'synthetic history')
+            install.provision_logs(root)
+            self.assertEqual(log.read_bytes(), b'synthetic history')
+            for path, mode, safe in ((log, 0o644, 0o600), (logs, 0o755, 0o700)):
+                with self.subTest(mode=oct(mode)):
+                    path.chmod(mode)
+                    with self.assertRaises(OSError):
+                        install.provision_logs(root)
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                    path.chmod(safe)
+            with patch('os.geteuid', return_value=os.geteuid() + 1):
+                with self.assertRaises(OSError):
+                    install.provision_logs(root)
+
+            outside = root / 'outside'
+            cases = {
+                'symlink': lambda: log.symlink_to(outside),
+                'dangling_symlink': lambda: log.symlink_to(root / 'missing'),
+                'hardlink': lambda: os.link(outside, log),
+                'directory': lambda: log.mkdir(mode=0o700),
+                'fifo': lambda: os.mkfifo(log, 0o600),
+            }
+            for case, make in cases.items():
+                with self.subTest(case=case):
+                    outside.write_bytes(b'outside')
+                    outside.chmod(0o644)
+                    (log.rmdir if log.is_dir() and not log.is_symlink() else log.unlink)()
+                    make()
+                    before = os.lstat(log)
+                    with self.assertRaises(OSError):
+                        install.provision_logs(root)
+                    after = os.lstat(log)
+                    self.assertEqual((after.st_ino, after.st_mode), (before.st_ino, before.st_mode))
+                    self.assertEqual(outside.read_bytes(), b'outside')
+                    self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
+                    self.assertFalse((root / 'missing').exists())
+
+            real = root / 'real'
+            real.mkdir()
+            real.chmod(0o755)
+            log.unlink()
+            for linked in (log, logs / (name + '.1'), logs / (name + '.2'), logs / 'poll.log',
+                           logs, logs.parent, logs.parent.parent):
+                with self.subTest(link=linked.name):
+                    saved = root / 'saved'
+                    if linked.exists():
+                        linked.rename(saved)
+                    linked.symlink_to(real)
+                    with self.assertRaises(OSError):
+                        install.provision_logs(root)
+                    self.assertEqual(real.stat().st_mode & 0o777, 0o755)
+                    self.assertEqual(list(real.iterdir()), [])
+                    linked.unlink()
+                    if saved.exists():
+                        saved.rename(linked)
 
     def test_documentation_places_render_validation_before_optional_side_effects(self):
         architecture = (ROOT / 'docs/architecture.md').read_text()
@@ -117,6 +192,30 @@ class PackagingTests(unittest.TestCase):
         for document in (architecture, readme, security):
             self.assertNotIn('verified creation', document)
             self.assertNotIn('creates and verifies', document)
+
+    def test_documentation_describes_private_rotated_vulcan_log(self):
+        documents = {name: ' '.join((ROOT / name).read_text().split())
+                     for name in ('README.md', 'docs/security.md', 'docs/debugging.md', 'docs/architecture.md')}
+        for name, document in documents.items():
+            with self.subTest(document=name):
+                for removed in ('/dev/null', 'os.devnull', 'Child output is discarded', 'POSIX_SPAWN_OPEN'):
+                    self.assertNotIn(removed, document)
+        path = '`~/Library/Logs/local-agentic-triage/agentic-vulcan.log`'
+        for name in ('README.md', 'docs/security.md', 'docs/debugging.md'):
+            self.assertIn(path, documents[name])
+        readme = documents['README.md']
+        for promise in ('larger than 10 MiB', 'up to two historical files',
+                        'the previous `.2` is discarded', 'the orchestrator is not started',
+                        'confirms spawn only'):
+            self.assertIn(promise, readme)
+        security = documents['docs/security.md']
+        for promise in ('O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW', 'mode exactly `0600`', 'one link',
+                        'POSIX_SPAWN_DUP2', 'immediately after `posix_spawn`'):
+            self.assertIn(promise, security)
+        architecture = documents['docs/architecture.md']
+        self.assertIn('If that log cannot be prepared safely, the orchestrator is not started', architecture)
+        for detail in ('agentic-vulcan.log', 'MiB', 'O_NOFOLLOW', '0600', '**'):
+            self.assertNotIn(detail, architecture)
 
     def test_failed_build_preserves_existing_archive(self):
         with tempfile.TemporaryDirectory() as directory:
