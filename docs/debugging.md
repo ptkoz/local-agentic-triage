@@ -24,12 +24,16 @@ contains only technical metadata:
 - `uid` is the IMAP UID in the configured Inbox. It is not global across mailboxes or a changed `UIDVALIDITY`.
 - `uidvalidity` is the mailbox generation that scopes the UID.
 - `stage` is the last pipeline boundary entered. `summarize` covers the summary request and summary validation. `classify` covers the later destination request and disposition validation; it receives the already generated summary and returns only `archive` or `leave`.
-- `error` is generated from a controlled exception type. Exception text, subprocess input/output, headers, sender, subject, body, summary, and model output must never be printed or copied into logs or reports.
+- `error` is generated from a controlled exception type. Mail-pipeline exception text, subprocess input/output, headers, sender, subject, body, summary, and model output must never be printed or copied into logs or reports.
 
 For eduVULCAN handoffs, check the entry for the message UID.
 
 - `agentic_vulcan_started uid=...` confirms only that the orchestrator started. Triage does not wait for it or record its exit status.
-- `agentic_vulcan_failed uid=...` means triage could not prepare the handoff or spawn the orchestrator. Notification and mail disposition still proceed.
+- `agentic_vulcan_failed uid=...` means triage could not prepare the handoff or
+  spawn the orchestrator. Its traceback follows in the sensitive local log.
+  Notification and mail disposition still proceed.
+- `agentic_vulcan_cleanup_failed uid=... result=started` records a parent-side
+  cleanup traceback after a successful spawn; the handoff remains started.
 
 Read the configured account and Inbox locally from the private `config.toml`; never copy their values into Git or a debugging report. `Mailbox.connect` and `require_uid` in `mail/imap.py` show the mailbox selection, `UIDVALIDITY`, and UID-scoping rules.
 

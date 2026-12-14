@@ -62,11 +62,32 @@ class VulcanTests(unittest.TestCase):
         self.assertEqual(seen, {'stdin': raw, 'private': True})
         self.assertEqual(logs.output, [STARTED])
 
-    def test_stdin_preparation_failure_logs_fixed_failure_without_spawning(self):
-        with patch('tempfile.TemporaryFile', side_effect=OSError('private')):
+    def test_stdin_preparation_failure_logs_exception_without_spawning(self):
+        with patch('tempfile.TemporaryFile', side_effect=OSError('synthetic preparation failure')):
             run, logs = self.delegate()
         run.assert_not_called()
-        self.assertEqual(logs, [FAILED])
+        self.assertEqual(len(logs), 1)
+        self.assertIn(FAILED, logs[0])
+        self.assertIn('OSError: synthetic preparation failure', logs[0])
+
+    def test_successful_spawn_stays_started_when_temporary_file_cleanup_fails(self):
+        input_file = tempfile.TemporaryFile()
+
+        class CleanupFailure:
+            def __enter__(self):
+                return input_file
+
+            def __exit__(self, *exc_info):
+                input_file.close()
+                raise OSError('synthetic cleanup failure')
+
+        with patch('tempfile.TemporaryFile', return_value=CleanupFailure()):
+            run, logs = self.delegate()
+        run.assert_called_once()
+        self.assertEqual(len(logs), 2)
+        self.assertIn('agentic_vulcan_cleanup_failed uid=9 result=started', logs[0])
+        self.assertIn('OSError: synthetic cleanup failure', logs[0])
+        self.assertEqual(logs[1], STARTED)
 
     def test_delegate_never_waits_polls_retries_or_supervises(self):
         names = [name for name in ('wait', 'waitpid', 'wait3', 'wait4', 'waitid', 'kill', 'killpg')
@@ -78,11 +99,13 @@ class VulcanTests(unittest.TestCase):
             run, logs = self.delegate()
             run.assert_called_once()
             self.assertEqual(logs, [STARTED])
-            for outcome in (OSError('private'), RuntimeError('private')):
+            for outcome in (OSError('synthetic os failure'), RuntimeError('synthetic runtime failure')):
                 with self.subTest(outcome=type(outcome).__name__):
                     run, logs = self.delegate(outcome)
                     run.assert_called_once()
-                    self.assertEqual(logs, [FAILED])
+                    self.assertEqual(len(logs), 1)
+                    self.assertIn(FAILED, logs[0])
+                    self.assertIn(f'{type(outcome).__name__}: {outcome}', logs[0])
         for guard in guards:
             guard.assert_not_called()
 
@@ -167,15 +190,15 @@ class VulcanTests(unittest.TestCase):
                 classify.assert_called_once()
                 self.assertNotIn('agentic_vulcan', logs)
 
-    def test_failure_logs_fixed_result_and_triage_continues(self):
-        for outcome in (OSError('private'),):
+    def test_failure_logs_exception_and_triage_continues(self):
+        for outcome in (OSError('synthetic spawn failure'),):
             for destination in ('leave', 'archive'):
                 with self.subTest(outcome=repr(outcome)[:30], destination=destination):
                     status, box, classify, run, raw, logs = self.run_poll(
                         b'noreply@vulcan.net.pl', outcome, destination)
                     self.assertEqual(status, 0)
                     self.assertIn(FAILED, logs)
-                    self.assertNotIn('private', logs)
+                    self.assertIn('OSError: synthetic spawn failure', logs)
                     self.assertNotIn('agentic_vulcan_started', logs)
                     classify.assert_called_once()
                     getattr(box, destination).assert_called_once_with('9')

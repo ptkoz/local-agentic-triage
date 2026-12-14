@@ -168,7 +168,8 @@ Under launchd, the orchestrator's stdout and stderr appear alongside triage
 messages in `~/Library/Logs/local-agentic-triage/poll.log`. Treat this log as sensitive.
 
 - `agentic_vulcan_started` means only that triage spawned the orchestrator.
-- `agentic_vulcan_failed` means triage could not prepare the handoff or start the orchestrator.
+- `agentic_vulcan_failed` includes the exception traceback when triage could not
+  prepare the handoff or start the orchestrator.
 
 Either way, notification and mail disposition continue. Triage never waits for,
 supervises, or retries the orchestrator. The orchestrator owns identify/read
