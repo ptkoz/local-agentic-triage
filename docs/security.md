@@ -10,9 +10,9 @@ Message bodies and headers are transient independent summary, destination, and
 sparse-extraction input. Triage excludes mail content, headers, classifier
 output, sender, subject, summaries and event fields from its own log entries.
 The numeric IMAP UID is intentionally logged with
-poll actions and failures so a failed message can be reproduced. Failure logs use
-fixed technical codes, without exception text or captured stdout/stderr. Himalaya
-logging is explicitly disabled.
+poll actions and failures so a failed message can be reproduced. Mail-pipeline
+failure logs use fixed technical codes, without exception text or captured
+stdout/stderr. Himalaya logging is explicitly disabled.
 Event-enrichment failures log only the UID, a fixed technical error code, and an
 allowed numeric subprocess return code when present. They do not enter the fatal
 mail-failure count or prevent leave/archive disposition.
@@ -88,6 +88,7 @@ configuration review and service activation are a separate parent-agent step.
 The parsed eduVULCAN sender address determines routing and does not authenticate
 the sender. Triage passes the original message privately to the fixed local
 `agentic-vulcan-orchestrator` launcher. Triage records only the UID and handoff
-result. The orchestrator writes its own output to the same `poll.log`, so treat
-the entire log as sensitive. Offline tests use synthetic launchers in temporary
-homes and never invoke the installed orchestrator.
+result; handoff and post-spawn cleanup failures also record their local exception
+tracebacks. The orchestrator writes its own output to the same `poll.log`, so
+treat the entire log as sensitive. Offline tests use synthetic launchers in
+temporary homes and never invoke the installed orchestrator.

@@ -9,7 +9,7 @@ log = logging.getLogger('local_agentic_triage')
 
 
 def delegate_to_vulcan_handler(uid, raw, config):
-    """Best effort: log a fixed result and never raise."""
+    """Best effort: log a result and never raise."""
     spawned = False
     try:
         home = Path.home()
@@ -23,8 +23,8 @@ def delegate_to_vulcan_handler(uid, raw, config):
             os.posix_spawn(launcher, argv, os.environ.copy(), file_actions=actions, setsid=True)
             spawned = True
     except Exception:
-        pass
-    if spawned:
-        log.info('agentic_vulcan_started uid=%s result=started', uid)
-        return
-    log.error('agentic_vulcan_failed uid=%s result=failed', uid)
+        if not spawned:
+            log.exception('agentic_vulcan_failed uid=%s result=failed', uid)
+            return
+        log.exception('agentic_vulcan_cleanup_failed uid=%s result=started', uid)
+    log.info('agentic_vulcan_started uid=%s result=started', uid)

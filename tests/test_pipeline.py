@@ -235,7 +235,7 @@ class PipelineTests(unittest.TestCase):
         classify = Mock(return_value='leave')
         runner = _runner_ok()
         with tempfile.TemporaryDirectory() as home, patch.dict('os.environ', {'HOME': home}), \
-             patch('os.posix_spawn', side_effect=OSError('PRIVATE spawn error')) as spawn:
+             patch('os.posix_spawn', side_effect=OSError('synthetic spawn error')) as spawn:
             with self.assertLogs('local_agentic_triage', level='ERROR') as logs:
                 self.assertEqual(self.run_poll(box, make_config(), classify, runner=runner), 0)
         spawn.assert_called_once()
@@ -243,7 +243,7 @@ class PipelineTests(unittest.TestCase):
         box.leave.assert_called_once_with('9')
         output = '\n'.join(logs.output)
         self.assertIn('agentic_vulcan_failed', output)
-        self.assertNotIn('PRIVATE', output)
+        self.assertIn('OSError: synthetic spawn error', output)
         self.assertNotIn('mail_item_failed', output)
 
     def test_renderer_receives_mail_fields_and_limit(self):
