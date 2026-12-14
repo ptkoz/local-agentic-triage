@@ -7,9 +7,9 @@ limits. Himalaya v2.1.0 is the sole mail boundary and owns its already-configure
 credentials. Python never reads its config, retrieves passwords or logs in.
 
 Message bodies and headers are transient independent summary, destination, and
-sparse-extraction input. Mail content, headers, classifier output, sender, subject,
-summaries and event fields
-never enter application logs. The numeric IMAP UID is intentionally logged with
+sparse-extraction input. Triage excludes mail content, headers, classifier
+output, sender, subject, summaries and event fields from its own log entries.
+The numeric IMAP UID is intentionally logged with
 poll actions and failures so a failed message can be reproduced. Failure logs use
 fixed technical codes, without exception text or captured stdout/stderr. Himalaya
 logging is explicitly disabled.
@@ -85,27 +85,9 @@ No live mailbox, DMR, calendar or Discord operations belong in tests. Build,
 compile and offline smoke tests are sufficient for local review. Deployment,
 configuration review and service activation are a separate parent-agent step.
 
-The eduVULCAN handoff sends raw mail only to the fixed local
-`agentic-vulcan-orchestrator` launcher. The parsed `From` match is routing, not authentication. Child output,
-mail content, paths, and exception text never enter triage logs. Exact raw bytes are spooled
-only to an anonymous private temporary file whose open descriptor becomes detached
-orchestrator stdin. Both child output streams share one descriptor that triage opens
-itself on `~/Library/Logs/local-agentic-triage/agentic-vulcan.log`, relative to the
-opened log directory, with `O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW` (plus `O_NONBLOCK`,
-cleared after validation, so a planted FIFO cannot block). The directory must be
-owned by the effective UID with mode exactly `0700`. Each directory component
-below the home directory is opened separately without following links. `fstat` must show a regular
-file owned by the effective UID with one link and mode exactly `0600`. The descriptor
-is passed with `POSIX_SPAWN_DUP2` and closed in the parent immediately after
-`posix_spawn`. A missing platform flag, an unsafe directory or file, or any open
-failure skips the spawn and logs only the fixed `agentic_vulcan_failed` line.
-
-Before each spawn, existing history files must pass the same file checks.
-Rotation above 10 MiB also confirms that the current name still refers to the
-opened file and renames only within the opened directory. Concurrent same-user changes
-between those checks and the renames remain an accepted residual race for the single
-poller. The log holds whatever the orchestrator writes and is private. Triage never
-reads it or copies it into its own logs. The installer creates the directory and file
-without following links and rejects existing unsafe objects. Offline tests use
-synthetic launchers under temporary homes and never run the real
-`agentic-vulcan-orchestrator`.
+The parsed eduVULCAN sender address determines routing and does not authenticate
+the sender. Triage passes the original message privately to the fixed local
+`agentic-vulcan-orchestrator` launcher. Triage records only the UID and handoff
+result. The orchestrator writes its own output to the same `poll.log`, so treat
+the entire log as sensitive. Offline tests use synthetic launchers in temporary
+homes and never invoke the installed orchestrator.

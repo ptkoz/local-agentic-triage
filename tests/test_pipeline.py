@@ -236,7 +236,6 @@ class PipelineTests(unittest.TestCase):
         runner = _runner_ok()
         with tempfile.TemporaryDirectory() as home, patch.dict('os.environ', {'HOME': home}), \
              patch('os.posix_spawn', side_effect=OSError('PRIVATE spawn error')) as spawn:
-            (Path(home) / 'Library/Logs/local-agentic-triage').mkdir(parents=True, mode=0o700)
             with self.assertLogs('local_agentic_triage', level='ERROR') as logs:
                 self.assertEqual(self.run_poll(box, make_config(), classify, runner=runner), 0)
         spawn.assert_called_once()

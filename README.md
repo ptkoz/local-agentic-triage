@@ -49,12 +49,10 @@ python3.14 scripts/install.py --python /absolute/path/to/python3.14
 ```
 
 The installer atomically writes the zipapp, new config, and LaunchAgent files.
-It creates private 0700 directories and 0600 files, preserves an existing
-config, and never loads or starts services. It provisions both logs without
-following links below the home directory. It rejects unsafe existing log files,
-histories, or log directory permissions. `--home /temporary/home` supports
-isolated review. Templates use `@HOME@` and `@PYTHON@`; rendering is data-safe
-for arbitrary home paths.
+It preserves an existing config and creates private directories, including
+the log directory. It never loads or starts services. Use `--home /temporary/home`
+for isolated review. Templates use `@HOME@` and `@PYTHON@` and support arbitrary
+home paths.
 
 The generated config intentionally fails closed until every operational
 placeholder is replaced. Set all of these explicitly:
@@ -84,7 +82,7 @@ These commands have live effects and belong only in authorized deployment:
 
 Put `--config /absolute/path/config.toml` before the command to override the
 platform default. Poll uses a nonblocking run lock. Exit 0 is success, 1 is an
-operational failure, 2 is CLI misuse, and 75 means the lock is busy. Logs contain
+operational failure, 2 is CLI misuse, and 75 means the lock is busy. Triage logs only
 technical stages, fixed error codes, and numeric IMAP UIDs, never private mail or
 model content.
 
@@ -109,9 +107,8 @@ The poll LaunchAgent runs every 300 seconds. See
    python3.14 scripts/install.py --python /absolute/path/to/python3.14
    ```
 
-   This installs the zipapp, an unconfigured private config, the poll log, the
-   private eduVULCAN orchestrator log, and one unloaded LaunchAgent. It does
-   not start mail processing or Discord delivery.
+   This installs the zipapp, an unconfigured private config, and one unloaded
+   LaunchAgent. It does not start mail processing or Discord delivery.
 3. Edit
    `~/Library/Application Support/local-agentic-triage/config.toml`. Use
    [`config.example.toml`](config.example.toml) as the complete field reference.
@@ -143,7 +140,7 @@ The poll LaunchAgent runs every 300 seconds. See
    eligible message in the configured Inbox, so a single synthetic message is
    safe only after explicitly confirming that no other eligible messages exist.
    Invoke `mail poll` manually and inspect the resulting Discord notification and
-   any attached iCalendar files, mailbox state, and privacy-safe logs. Calendar
+   any attached iCalendar files, mailbox state, and triage log entries. Calendar
    must remain unchanged.
    Do not use a real mailbox as an unreviewed first-run probe.
 7. After those checks and explicit production authorization, load the poller from that
@@ -157,31 +154,22 @@ The poll LaunchAgent runs every 300 seconds. See
    A logged-in GUI session is required because the pipeline depends on Docker
    Desktop and macOS Calendar/TCC access. To stop production, use `launchctl
    bootout gui/$(id -u) ~/Library/LaunchAgents/local.local-agentic-triage.poll.plist`.
-   Runtime logs are under
-   `~/Library/Logs/local-agentic-triage/`.
+   Launchd opens `~/Library/Logs/local-agentic-triage/poll.log` for the poller.
 
 ## eduVULCAN forwarding
 
-Mail whose parsed `From` address equals `noreply@vulcan.net.pl` case-insensitively
-is piped as exact raw bytes to `~/.local/bin/agentic-vulcan-orchestrator --config
-~/Library/Application Support/agentic-vulcan/config.json` after the mandatory notification has been rendered and validated.
-The paths are fixed and resolved from `$HOME`; there is no triage configuration.
-Triage spools the exact bytes to a private anonymous temporary file, starts the
-orchestrator in a detached session with that file as stdin, and immediately continues
-normal disposition without waiting for completion. A successful spawn is logged as a
-fixed `agentic_vulcan_started` line. This confirms spawn only. Triage never
-checks whether the handoff completed. A refused or failed spawn uses `agentic_vulcan_failed`.
-Triage never retries or supervises the detached process.
+If the parsed `From` address matches `noreply@vulcan.net.pl` case-insensitively,
+triage forwards the original message to a detached local orchestrator
+after the mandatory notification has been rendered and validated.
+The launcher is `~/.local/bin/agentic-vulcan-orchestrator` and its config is
+`~/Library/Application Support/agentic-vulcan/config.json`. Both paths are fixed.
 
-Child stdout and stderr are both appended to the private
-`~/Library/Logs/local-agentic-triage/agentic-vulcan.log`. Before every spawn, triage
-opens it without following links and requires a regular, single-link `0600` file
-owned by the current user. If the file is larger than 10 MiB at that moment, it
-becomes `agentic-vulcan.log.1`, the previous `.1` becomes `.2`, the previous `.2` is
-discarded, and a fresh file is started. Triage retains up to two historical files.
-The threshold is checked only before a handoff, so one run can grow a file past 10 MiB,
-and a still-running child keeps writing to whichever file it was given. If the log or
-any history file is unsafe or cannot be opened or rotated, the orchestrator is not
-started and `agentic_vulcan_failed` is logged. Notification and disposition continue
-unchanged. The orchestrator owns identify/read repair and its installed rerun. `mail
-diagnose` never invokes it.
+Under launchd, the orchestrator's stdout and stderr appear alongside triage
+messages in `~/Library/Logs/local-agentic-triage/poll.log`. Treat this log as sensitive.
+
+- `agentic_vulcan_started` means only that triage spawned the orchestrator.
+- `agentic_vulcan_failed` means triage could not prepare the handoff or start the orchestrator.
+
+Either way, notification and mail disposition continue. Triage never waits for,
+supervises, or retries the orchestrator. The orchestrator owns identify/read
+repair and its installed rerun. `mail diagnose` never invokes it.

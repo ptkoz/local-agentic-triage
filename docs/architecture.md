@@ -126,9 +126,8 @@ and owns all eduVULCAN-specific identification and repair behavior.
 
 The handoff is best-effort. Its failure does not block Discord delivery or the
 selected mail disposition, and triage does not wait for, supervise, or retry the
-external workflow. The orchestrator's output goes to a private, size-rotated log
-that triage prepares before each start. If that log cannot be prepared safely, the
-orchestrator is not started.
+external workflow. Under launchd, the detached orchestrator and the poller
+share `poll.log`.
 
 ## Scheduling
 

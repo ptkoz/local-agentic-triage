@@ -9,9 +9,6 @@ import tempfile
 
 from build import build, ROOT
 
-sys.path.insert(0, str(ROOT / 'src'))
-from local_agentic_triage.common.private_log import provision_logs
-
 
 def directory(path):
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -52,9 +49,8 @@ def install(home, python):
     data = home / 'Library/Application Support/local-agentic-triage'
     agents = home / 'Library/LaunchAgents'
     cache = home / 'Library/Caches/local-agentic-triage'
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    provision_logs(home)
-    for path in (runtime, data, cache, agents):
+    logs = home / 'Library/Logs/local-agentic-triage'
+    for path in (runtime, data, cache, agents, logs):
         directory(path)
     build(runtime / 'local-agentic-triage.pyz', python)
     config = data / 'config.toml'
