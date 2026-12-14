@@ -1,10 +1,12 @@
 import os
+import stat
 import sys
 import tempfile
 import time
 import unittest
 import warnings
 import gc
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -13,6 +15,8 @@ from local_agentic_triage.mail.pipeline import poll
 from local_agentic_triage.mail.vulcan import delegate_to_vulcan_handler
 
 DATE = b'Date: Sat, 31 Oct 2026 01:27:00 +0100\r\n\r\nprivate body\xff\rtrailer'
+STARTED = 'INFO:local_agentic_triage:agentic_vulcan_started uid=9 result=started'
+FAILED = 'ERROR:local_agentic_triage:agentic_vulcan_failed uid=9 result=failed'
 
 
 def raw_from(sender):
@@ -20,89 +24,101 @@ def raw_from(sender):
 
 
 class VulcanTests(unittest.TestCase):
-    def delegate(self, outcome=None, raw=b'raw'):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict('os.environ', {'HOME': str(self.root)}))
+
+    def delegate(self, outcome=None):
+        with patch('os.posix_spawn', side_effect=outcome, return_value=123) as run, \
+             self.assertLogs('local_agentic_triage', level='INFO') as logs:
+            self.assertIsNone(delegate_to_vulcan_handler('9', b'raw', make_config()))
+        return run, logs.output
+
+    def test_detached_spawn_uses_exact_private_stdin_and_inherits_stdout_and_stderr(self):
+        (self.root / 'Library/Logs/local-agentic-triage').mkdir(parents=True, mode=0o700)
+        raw = raw_from(b'noreply@vulcan.net.pl')
+        seen = {}
+
         def spawn(*args, **kwargs):
-            if isinstance(outcome, Exception):
-                raise outcome
+            actions = kwargs['file_actions']
+            stdin = os.fstat(actions[0][1])
+            seen['private'] = (stat.S_ISREG(stdin.st_mode) and stat.S_IMODE(stdin.st_mode) == 0o600
+                               and stdin.st_nlink == 0)
+            seen['stdin'] = os.pread(actions[0][1], len(raw) + 1, 0)
             return 123
+
         with patch('os.posix_spawn', side_effect=spawn) as run, \
              self.assertLogs('local_agentic_triage', level='INFO') as logs:
-            self.assertIsNone(delegate_to_vulcan_handler('9', raw, make_config()))
-        return run, '\n'.join(logs.output)
-
-    def test_delegate_to_vulcan_handler_spawns_detached_orchestrator_with_exact_bytes_and_logs_start(self):
-        config = make_config()
-        raw = raw_from(b'noreply@vulcan.net.pl')
-        captured = []
-
-        def spawn(*args, **kwargs):
-            descriptor = kwargs['file_actions'][0][1]
-            captured.append(os.pread(descriptor, len(raw) + 1, 0))
-            return 123
-
-        with tempfile.TemporaryDirectory() as home, \
-             patch.dict('os.environ', {'HOME': home}), \
-             patch('os.posix_spawn', side_effect=spawn) as run, \
-             self.assertLogs('local_agentic_triage', level='INFO') as logs:
-            delegate_to_vulcan_handler('9', raw, config)
+            delegate_to_vulcan_handler('9', raw, make_config())
+        home = str(self.root)
         app = f'{home}/Library/Application Support/agentic-vulcan'
         launcher = f'{home}/.local/bin/agentic-vulcan-orchestrator'
         args, kwargs = run.call_args
         self.assertEqual(args[:2], (launcher, [launcher, '--config', f'{app}/config.json']))
         self.assertEqual(args[2]['HOME'], home)
-        self.assertEqual(kwargs['file_actions'][0][0], os.POSIX_SPAWN_DUP2)
-        self.assertEqual(kwargs['file_actions'][0][2], 0)
-        self.assertEqual(kwargs['file_actions'][1:], [
-            (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0o600),
-            (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0o600)])
+        actions = kwargs['file_actions']
+        self.assertEqual(actions, [(os.POSIX_SPAWN_DUP2, actions[0][1], 0)])
         self.assertIs(kwargs['setsid'], True)
-        self.assertEqual(captured, [raw])
-        self.assertEqual(logs.output, ['INFO:local_agentic_triage:agentic_vulcan_started uid=9 result=started'])
+        self.assertEqual(seen, {'stdin': raw, 'private': True})
+        self.assertEqual(logs.output, [STARTED])
 
-    def test_delegate_to_vulcan_handler_does_not_wait_and_absorbs_spawn_failures(self):
-        with patch('os.waitpid') as waitpid:
+    def test_stdin_preparation_failure_logs_fixed_failure_without_spawning(self):
+        with patch('tempfile.TemporaryFile', side_effect=OSError('private')):
             run, logs = self.delegate()
-        run.assert_called_once()
-        waitpid.assert_not_called()
-        self.assertEqual(logs, 'INFO:local_agentic_triage:agentic_vulcan_started uid=9 result=started')
-        for outcome in (OSError('private'), RuntimeError('private')):
-            with self.subTest(outcome=repr(outcome)[:40]):
-                run, logs = self.delegate(outcome)
-                self.assertEqual(logs, 'ERROR:local_agentic_triage:agentic_vulcan_failed uid=9 result=failed')
+        run.assert_not_called()
+        self.assertEqual(logs, [FAILED])
 
-    def test_real_child_reads_exact_bytes_after_delegate_to_vulcan_handler_returns(self):
+    def test_delegate_never_waits_polls_retries_or_supervises(self):
+        names = [name for name in ('wait', 'waitpid', 'wait3', 'wait4', 'waitid', 'kill', 'killpg')
+                 if hasattr(os, name)]
+        with ExitStack() as stack:
+            guards = [stack.enter_context(patch(f'os.{name}')) for name in names]
+            guards.append(stack.enter_context(patch('select.select')))
+            guards.append(stack.enter_context(patch('subprocess.Popen')))
+            run, logs = self.delegate()
+            run.assert_called_once()
+            self.assertEqual(logs, [STARTED])
+            for outcome in (OSError('private'), RuntimeError('private')):
+                with self.subTest(outcome=type(outcome).__name__):
+                    run, logs = self.delegate(outcome)
+                    run.assert_called_once()
+                    self.assertEqual(logs, [FAILED])
+        for guard in guards:
+            guard.assert_not_called()
+
+    def test_real_child_reads_exact_bytes_after_caller_returns(self):
         raw = b'private\x00mail\xff' * 8192
-        with tempfile.TemporaryDirectory() as home:
-            root = Path(home)
-            launcher = root / '.local/bin/agentic-vulcan-orchestrator'
-            launcher.parent.mkdir(parents=True)
-            launcher.write_text(
-                f'#!{sys.executable}\n'
-                'import os, pathlib, sys, time\n'
-                'home=pathlib.Path(os.environ["HOME"])\n'
-                'gate=home/"gate"\n'
-                'for _ in range(300):\n'
-                '    if gate.exists(): break\n'
-                '    time.sleep(0.01)\n'
-                'else: raise SystemExit(3)\n'
-                '(home/"received").write_bytes(sys.stdin.buffer.read())\n')
-            launcher.chmod(0o700)
-            started = time.monotonic()
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter('always')
-                with patch.dict('os.environ', {'HOME': home}), \
-                     self.assertLogs('local_agentic_triage', level='INFO'):
-                    delegate_to_vulcan_handler('9', raw, make_config())
-                gc.collect()
-            self.assertFalse([warning for warning in caught if warning.category is ResourceWarning])
-            self.assertLess(time.monotonic() - started, 1)
-            self.assertFalse((root / 'received').exists())
-            (root / 'gate').touch()
-            for _ in range(300):
-                if (root / 'received').exists():
-                    break
-                time.sleep(0.01)
-            self.assertEqual((root / 'received').read_bytes(), raw)
+        root = self.root
+        launcher = root / '.local/bin/agentic-vulcan-orchestrator'
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text(
+            f'#!{sys.executable}\n'
+            'import os, pathlib, sys, time\n'
+            'home=pathlib.Path(os.environ["HOME"])\n'
+            'gate=home/"gate"\n'
+            'for _ in range(300):\n'
+            '    if gate.exists(): break\n'
+            '    time.sleep(0.01)\n'
+            'else: raise SystemExit(3)\n'
+            '(home/"received").write_bytes(sys.stdin.buffer.read())\n'
+            '(home/"done").touch()\n')
+        launcher.chmod(0o700)
+        started = time.monotonic()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertLogs('local_agentic_triage', level='INFO') as logs:
+                delegate_to_vulcan_handler('9', raw, make_config())
+            gc.collect()
+        self.assertFalse([warning for warning in caught if warning.category is ResourceWarning])
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(logs.output, [STARTED])
+        self.assertFalse((root / 'received').exists())
+        (root / 'gate').touch()
+        for _ in range(300):
+            if (root / 'done').exists():
+                break
+            time.sleep(0.01)
+        self.assertEqual((root / 'received').read_bytes(), raw)
 
     def run_poll(self, sender, outcome=None, destination='leave'):
         box = Mock(validity='77')
@@ -138,7 +154,7 @@ class VulcanTests(unittest.TestCase):
                     self.assertEqual(run.stdin_bytes, [raw])
                     classify.assert_called_once()
                     getattr(box, destination).assert_called_once_with('9')
-                    self.assertIn('INFO:local_agentic_triage:agentic_vulcan_started uid=9 result=started', logs)
+                    self.assertIn(STARTED, logs)
                     self.assertNotIn('private', logs)
 
     def test_nonmatching_sender_does_not_invoke(self):
@@ -158,7 +174,7 @@ class VulcanTests(unittest.TestCase):
                     status, box, classify, run, raw, logs = self.run_poll(
                         b'noreply@vulcan.net.pl', outcome, destination)
                     self.assertEqual(status, 0)
-                    self.assertIn('ERROR:local_agentic_triage:agentic_vulcan_failed uid=9 result=failed', logs)
+                    self.assertIn(FAILED, logs)
                     self.assertNotIn('private', logs)
                     self.assertNotIn('agentic_vulcan_started', logs)
                     classify.assert_called_once()

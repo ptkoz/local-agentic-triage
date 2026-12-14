@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -42,6 +41,7 @@ class PackagingTests(unittest.TestCase):
 
     def test_install_creates_runtime_config_and_poll_agent(self):
         with tempfile.TemporaryDirectory() as d:
+            d = str(Path(d) / 'new-home')
             result = subprocess.run([sys.executable, str(ROOT / 'scripts/install.py'), '--home', d],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -76,7 +76,11 @@ class PackagingTests(unittest.TestCase):
             self.assertIn(str(home / '.local/libexec/local-agentic-triage/local-agentic-triage.pyz'),
                           info['ProgramArguments'])
             logs = home / 'Library/Logs/local-agentic-triage'
-            self.assertTrue((logs / 'poll.log').exists())
+            self.assertEqual(logs.stat().st_mode & 0o777, 0o700)
+            poll_log = str(logs / 'poll.log')
+            self.assertEqual(info['StandardOutPath'], poll_log)
+            self.assertEqual(info['StandardErrorPath'], poll_log)
+            self.assertEqual(list(logs.iterdir()), [])
             self.assertNotIn('launchctl', (ROOT / 'scripts/install.py').read_text())
 
     def test_documentation_places_render_validation_before_optional_side_effects(self):

@@ -125,8 +125,9 @@ after notification validation. The handoff receives the original raw message
 and owns all eduVULCAN-specific identification and repair behavior.
 
 The handoff is best-effort. Its failure does not block Discord delivery or the
-selected mail disposition, and triage does not supervise or retry the external
-workflow.
+selected mail disposition, and triage does not wait for, supervise, or retry the
+external workflow. Under launchd, the detached orchestrator and the poller
+share `poll.log`.
 
 ## Scheduling
 

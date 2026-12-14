@@ -7,9 +7,9 @@ limits. Himalaya v2.1.0 is the sole mail boundary and owns its already-configure
 credentials. Python never reads its config, retrieves passwords or logs in.
 
 Message bodies and headers are transient independent summary, destination, and
-sparse-extraction input. Mail content, headers, classifier output, sender, subject,
-summaries and event fields
-never enter application logs. The numeric IMAP UID is intentionally logged with
+sparse-extraction input. Triage excludes mail content, headers, classifier
+output, sender, subject, summaries and event fields from its own log entries.
+The numeric IMAP UID is intentionally logged with
 poll actions and failures so a failed message can be reproduced. Failure logs use
 fixed technical codes, without exception text or captured stdout/stderr. Himalaya
 logging is explicitly disabled.
@@ -85,9 +85,9 @@ No live mailbox, DMR, calendar or Discord operations belong in tests. Build,
 compile and offline smoke tests are sufficient for local review. Deployment,
 configuration review and service activation are a separate parent-agent step.
 
-The eduVULCAN handoff sends raw mail only to the fixed local
-`agentic-vulcan-orchestrator` launcher. The parsed `From` match is routing, not authentication. Child output,
-mail content, and exception text never enter triage logs. Exact raw bytes are spooled
-only to an anonymous private temporary file whose open descriptor becomes detached
-orchestrator stdin; both child output streams go to `/dev/null`. Tests mock the boundary
-and never run `agentic-vulcan-orchestrator`.
+The parsed eduVULCAN sender address determines routing and does not authenticate
+the sender. Triage passes the original message privately to the fixed local
+`agentic-vulcan-orchestrator` launcher. Triage records only the UID and handoff
+result. The orchestrator writes its own output to the same `poll.log`, so treat
+the entire log as sensitive. Offline tests use synthetic launchers in temporary
+homes and never invoke the installed orchestrator.

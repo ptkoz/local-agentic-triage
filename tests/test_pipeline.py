@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 import urllib.error
 from datetime import datetime, timezone
@@ -233,9 +234,11 @@ class PipelineTests(unittest.TestCase):
         box.internal_date.return_value = '2026-10-31T01:27:00+01:00'
         classify = Mock(return_value='leave')
         runner = _runner_ok()
-        with patch('os.posix_spawn', side_effect=OSError('PRIVATE spawn error')):
+        with tempfile.TemporaryDirectory() as home, patch.dict('os.environ', {'HOME': home}), \
+             patch('os.posix_spawn', side_effect=OSError('PRIVATE spawn error')) as spawn:
             with self.assertLogs('local_agentic_triage', level='ERROR') as logs:
                 self.assertEqual(self.run_poll(box, make_config(), classify, runner=runner), 0)
+        spawn.assert_called_once()
         runner.assert_called_once()
         box.leave.assert_called_once_with('9')
         output = '\n'.join(logs.output)

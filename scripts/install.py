@@ -47,10 +47,10 @@ def install(home, python):
     python = str(Path(python).expanduser().resolve())
     runtime = home / '.local/libexec/local-agentic-triage'
     data = home / 'Library/Application Support/local-agentic-triage'
-    logs = home / 'Library/Logs/local-agentic-triage'
     agents = home / 'Library/LaunchAgents'
     cache = home / 'Library/Caches/local-agentic-triage'
-    for path in (runtime, data, cache, logs, agents):
+    logs = home / 'Library/Logs/local-agentic-triage'
+    for path in (runtime, data, cache, agents, logs):
         directory(path)
     build(runtime / 'local-agentic-triage.pyz', python)
     config = data / 'config.toml'
@@ -64,9 +64,6 @@ def install(home, python):
         info = plistlib.loads(template.read_bytes())
         info = render(info, replacements)
         atomic_write(agents / template.name, plistlib.dumps(info))
-    path = logs / 'poll.log'
-    path.touch(mode=0o600, exist_ok=True)
-    path.chmod(0o600)
 
 
 if __name__ == '__main__':
